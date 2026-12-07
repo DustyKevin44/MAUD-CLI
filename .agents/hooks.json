@@ -1,0 +1,16 @@
+{
+  "maud-pretool-audit": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command|call_mcp_tool|mcp_.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"C:\\Program Files\\nodejs\\node.exe\" C:\\Users\\Dusty\\gitrepos\\MAUD\\scripts\\antigravity-hook.js",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}

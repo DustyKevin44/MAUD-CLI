@@ -1,0 +1,38 @@
+Copyright (c) 2026 Kevin Ferm, Viktor Plogfeldt, Oscar Sandgren and Calle Jareteg.
+All Rights Reserved.
+
+CONFIDENTIAL EVALUATION LICENSE
+
+This software, including its source code, system prompts, rule files, and
+documentation ("Software"), is proprietary and confidential.
+
+Grant of Evaluation Access:
+Permission is granted solely to an individual or organization ("Authorized
+Recipient") who has been explicitly granted access to this repository or
+provided a copy of the Software directly by the Copyright Holders in writing
+(including via email, direct message, or private repository invitation).
+
+Authorized Recipient may download and run the Software strictly for private,
+internal evaluation and testing for 30 days from the date access is granted,
+unless a different period is agreed upon in writing. This permission is
+non-transferable.
+
+Conditions & Restrictions:
+1. No Production or Commercial Use: Authorized Recipient may not deploy the
+   Software in production, integrate it into any product or service, or use it
+   for commercial purposes without a separate written license from the
+   Copyright Holders.
+2. No Copying or Redistribution: Authorized Recipient may not copy, fork,
+   publish, share, or distribute the Software or substantial portions of it
+   (including its prompts and rule packs) to any third party outside their
+   authorized evaluation without prior written permission.
+3. Attribution: Any authorized internal demo, citation, or derivative work
+   approved in writing must retain this copyright notice and clearly credit
+   MAUD and the Copyright Holders.
+4. Termination: This permission terminates automatically upon any breach of
+   these terms, upon expiration of the evaluation period, or upon written
+   notice from the Copyright Holders. Upon termination, Authorized Recipient
+   agrees to stop using the Software and delete local copies.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED.

@@ -1,0 +1,19 @@
+{
+  "name": "maud",
+  "version": "1.0.0",
+  "private": true,
+  "license": "SEE LICENSE IN LICENSE",
+  "type": "module",
+  "description": "MAUD: Minimal, auditable, local-only pre-execution oversight CLI for AI agents.",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env src/server.ts",
+    "rollingstate": "node --env-file-if-exists=.env src/generate-rollingstate.ts",
+    "test:webhook": "node --env-file-if-exists=.env scripts/test-webhook.js"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.17.0"
+  }
+}
