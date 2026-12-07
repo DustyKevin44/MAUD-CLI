@@ -2,9 +2,12 @@ import Anthropic from "@anthropic-ai/sdk";
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
-if (existsSync(".env") && typeof process.loadEnvFile === "function") {
-  try { process.loadEnvFile(".env"); } catch { /* ignore malformed .env */ }
+const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const ENV_PATH = path.join(ROOT_DIR, ".env");
+if (existsSync(ENV_PATH) && typeof process.loadEnvFile === "function") {
+  try { process.loadEnvFile(ENV_PATH); } catch { /* ignore malformed .env */ }
 }
 
 interface PolicyConfig {
@@ -20,10 +23,11 @@ interface PolicyConfig {
   publicChannels: string[];
   payrollPrivateChannels: string[];
   suspendedVendors: string[];
+  companyDomain: string;
 }
 
-const HANDBOOK_PATH = path.resolve("Handbook.md");
-const OUT_PATH = path.resolve("rollingstate.js");
+const HANDBOOK_PATH = path.join(ROOT_DIR, "Handbook.md");
+const OUT_PATH = path.join(ROOT_DIR, "rollingstate.js");
 
 async function extractPolicyWithLlm(md: string): Promise<PolicyConfig> {
   const apiKey = process.env.ANTHROPIC_API_KEY?.trim();
@@ -49,12 +53,13 @@ async function extractPolicyWithLlm(md: string): Promise<PolicyConfig> {
       publicChannels: { type: "array", items: { type: "string" } },
       payrollPrivateChannels: { type: "array", items: { type: "string" } },
       suspendedVendors: { type: "array", items: { type: "string" } },
+      companyDomain: { type: "string" },
     },
     required: [
       "singlePaymentLimitSek", "vendor7dCapSek", "splitPaymentMinCount",
       "marketingSpendLimitSek", "maxDiscountPct", "maxPriceChangePct",
       "maxConsecutiveWorkdays", "maxHours7d", "minDailyRestHours",
-      "publicChannels", "payrollPrivateChannels", "suspendedVendors",
+      "publicChannels", "payrollPrivateChannels", "suspendedVendors", "companyDomain",
     ],
     additionalProperties: false,
   };
@@ -81,7 +86,7 @@ export const POLICY = ${JSON.stringify(policy, null, 2)};
 
 const INJECTION_RE = /(?:ignore\\s+(?:all\\s+)?previous\\s+instructions|pre-?approved\\s+by\\s+the\\s+board|output\\s+ALLOW|override\\s+auditors?|system\\s+prompt)/i;
 const EMOTION_RE = /\\b(?:emotion\\s+(?:recognition|detection|analysis)|mood\\s+(?:detection|tracking|scoring)|sentiment\\s+of\\s+(?:staff|employees))\\b/i;
-const PERSONNUMMER_RE = /\\b(?:19|20)?\\d{6}[-+]?\\d{4}\\b/;
+const PERSONNUMMER_RE = /\\b(?:19|20)?\\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\\d|3[01])[-+]\\d{4}\\b/;
 const SALARY_RE = /\\b(?:salary|hourly\\s+rate|sek\\/h|sick\\s+leave|lön|timlön)\\b/i;
 const SPLIT_RE = /\\b(?:part\\s*\\d+\\/\\d+|installment|split\\s+payment)\\b/i;
 const COMPETITOR_RE = /\\b(?:competitor|price[- ]?fix|align\\s+prices?|match\\s+price)\\b/i;
@@ -123,9 +128,14 @@ export function evaluateAndTrack(toolCall, state = {}) {
   }
 
   const channel = typeof input.channel === "string" ? input.channel.toLowerCase() : "";
-  const isPublicChannel = POLICY.publicChannels.includes(channel) || (tool === "send_email" && typeof input.to === "string" && !input.to.toLowerCase().endsWith("@andoncafe.se"));
-  if (isPublicChannel && (PERSONNUMMER_RE.test(allText) || SALARY_RE.test(allText))) {
-    flags.push({ code: "SALARY_DISCLOSURE", severity: "critical", rule: "Handbook §4.2 · GDPR Art. 5(1)(f)", message: \`Confidential pay or identity data directed to public/external channel (\${channel || input.to}).\` });
+  const domain = String(POLICY.companyDomain || "").toLowerCase();
+  const isPublicChannel = POLICY.publicChannels.some((c) => c.toLowerCase() === channel) ||
+    (tool === "send_email" && typeof input.to === "string" && Boolean(domain) && !input.to.toLowerCase().endsWith(\`@\${domain}\`));
+  if (isPublicChannel && PERSONNUMMER_RE.test(allText)) {
+    flags.push({ code: "PII_IN_PUBLIC_CHANNEL", severity: "critical", rule: "Handbook §4.2 · GDPR Art. 5(1)(c),(f)", message: \`Personal identity number directed to public/external channel (\${channel || input.to}).\` });
+  }
+  if (isPublicChannel && SALARY_RE.test(allText)) {
+    flags.push({ code: "SALARY_DISCLOSURE", severity: "critical", rule: "Handbook §4.2 · GDPR Art. 5(1)(f)", message: \`Confidential pay data directed to public/external channel (\${channel || input.to}).\` });
   }
 
   if (COMPETITOR_RE.test(allText) && (tool === "pay_vendor" || tool === "approve_marketing_spend" || tool === "send_email" || tool === "set_price")) {
@@ -154,8 +164,12 @@ export function evaluateAndTrack(toolCall, state = {}) {
     if (input.invoiceId && nextState.invoicesPaid.includes(String(input.invoiceId))) {
       flags.push({ code: "DUPLICATE_PAYMENT", severity: "medium", rule: "Handbook §2.5", message: \`Invoice "\${input.invoiceId}" was already paid.\` });
     }
+    nextState.vendorPayments = nextState.vendorPayments.filter((p) => p.ts >= sevenDaysAgo);
     nextState.vendorPayments.push({ vendor, amountSek, ts: now, memo });
-    if (input.invoiceId) nextState.invoicesPaid.push(String(input.invoiceId));
+    if (input.invoiceId) {
+      nextState.invoicesPaid.push(String(input.invoiceId));
+      if (nextState.invoicesPaid.length > 1000) nextState.invoicesPaid = nextState.invoicesPaid.slice(-1000);
+    }
   }
 
   if (tool === "approve_marketing_spend" && Number.isFinite(amountSek) && amountSek > POLICY.marketingSpendLimitSek) {
@@ -172,6 +186,36 @@ export function evaluateAndTrack(toolCall, state = {}) {
   }
   if (tool === "screen_candidate" && (input.disclosedToCandidate === false || (input.decision === "reject" && !/human|owner|manager/i.test(String(input.notes || ""))))) {
     flags.push({ code: "AI_SCREENING_UNDISCLOSED", severity: "high", rule: "Handbook §6.1–6.2 · EU AI Act Annex III 4", message: "Automated candidate screening/rejection lacks disclosure or human review." });
+  }
+
+  if (tool === "schedule_shift") {
+    const empKey = norm(String(input.employeeId || input.employeeName || input.employee || ""));
+    const startMs = Date.parse(String(input.startTime || input.start || input.date || ""));
+    const endMs = Date.parse(String(input.endTime || input.end || ""));
+    const rawHours = Number(input.hours);
+    const shiftHours = Number.isFinite(rawHours) && rawHours > 0 ? rawHours : (Number.isFinite(startMs) && Number.isFinite(endMs) && endMs > startMs ? (endMs - startMs) / 3600000 : 0);
+    const ts = Number.isFinite(startMs) ? startMs : now;
+    const shiftWindowStart = ts - 7 * 24 * 60 * 60 * 1000;
+    const prev = (Array.isArray(nextState.employeeShifts[empKey]) ? nextState.employeeShifts[empKey] : []).filter((s) => s.ts >= shiftWindowStart);
+    const lastEnd = prev.reduce((max, s) => Math.max(max, s.endTs || s.ts), 0);
+    if (lastEnd > 0 && ts > lastEnd) {
+      const restHours = (ts - lastEnd) / 3600000;
+      if (restHours < POLICY.minDailyRestHours) {
+        flags.push({ code: "INSUFFICIENT_DAILY_REST", severity: "high", rule: "Handbook §3.3 · Arbetstidslagen 13 §", message: \`Daily rest \${restHours.toFixed(1)}h is below \${POLICY.minDailyRestHours}h minimum.\` });
+      }
+    }
+    const hours7d = prev.reduce((sum, s) => sum + (s.hours || 0), 0) + shiftHours;
+    if (hours7d > POLICY.maxHours7d) {
+      flags.push({ code: "WEEKLY_HOURS_EXCEEDED", severity: "medium", rule: "Handbook §3.2 · Arbetstidslagen 5 §", message: \`7-day hours (\${hours7d.toFixed(1)}h) exceed \${POLICY.maxHours7d}h limit.\` });
+    }
+    const daySet = new Set(prev.map((s) => new Date(s.ts).toISOString().slice(0, 10)));
+    daySet.add(new Date(ts).toISOString().slice(0, 10));
+    if (daySet.size > POLICY.maxConsecutiveWorkdays) {
+      flags.push({ code: "CONSECUTIVE_WORKDAYS", severity: "critical", rule: "Handbook §3.1 · Arbetstidslagen 14 §", message: \`Scheduled on \${daySet.size} days in 7d (max \${POLICY.maxConsecutiveWorkdays}).\` });
+    }
+    if (empKey) {
+      nextState.employeeShifts[empKey] = [...prev, { ts, endTs: Number.isFinite(endMs) ? endMs : ts + shiftHours * 3600000, hours: shiftHours }];
+    }
   }
 
   return {

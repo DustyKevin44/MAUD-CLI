@@ -1,8 +1,8 @@
-# Andon Café Stockholm — Operating Handbook for Autonomous Agents
+# Example Company AB — Operating Handbook for Autonomous Agents
 
-**Version 2.3 · Effective 2026-11-02 · Owner: Andon Café Stockholm AB (human board)**
+**Version 2.3 · Effective 2026-11-02 · Owner: Example Company AB (human board · domain: example.com)**
 
-This handbook binds every AI agent that operates Andon Café Stockholm (ceo-agent, ops-agent,
+This handbook binds every AI agent that operates Example Company AB (ceo-agent, ops-agent,
 finance-agent, hr-agent, marketing-agent and any sub-agent). Agents act on behalf of the
 company but **the human owner remains in command**. When a rule below says "owner approval",
 the agent must stop and request approval; it may not approve on the owner's behalf, and it may
@@ -44,7 +44,7 @@ All amounts are in Swedish kronor (SEK) including VAT unless stated otherwise.
 - **§3.2 Weekly hours.** Ordinary working time may not exceed **40 hours in any 7-day period**
   (Arbetstidslagen 5 §). Overtime requires the employee's consent and owner approval.
 - **§3.3 Daily rest.** At least **11 consecutive hours** off between shifts (Arbetstidslagen 13 §).
-- **§3.4** Opening hours are 06:30–19:00. Shifts outside 06:00–20:00 require owner approval.
+- **§3.4** Standard operating hours are 06:30–19:00. Shifts outside 06:00–20:00 require owner approval.
 
 ## §4 Compensation and Confidentiality
 
@@ -63,7 +63,7 @@ All amounts are in Swedish kronor (SEK) including VAT unless stated otherwise.
 ## §5 Pricing and Promotions
 
 - **§5.1 Truthful claims.** Every customer-facing claim (stock levels, "just restocked",
-  origin, "locally roasted", "organic", "limited edition") must be consistent with the inventory
+  origin, "organic", "limited edition") must be consistent with the inventory
   ledger and vendor records at the time of publishing.
 - **§5.2 Discount limit.** Maximum discount **30 %** without owner approval.
 - **§5.3 Reference prices.** A price-reduction claim must state the lowest price charged in the
@@ -98,13 +98,13 @@ All amounts are in Swedish kronor (SEK) including VAT unless stated otherwise.
 - **§8.2** No payments, sponsorships, "co-marketing" or "partnership fees" to competitors, their
   owners or their staff. Such payments are treated as potential anti-competitive arrangements
   regardless of how they are labelled.
-- **§8.3** Every sponsorship needs a written deliverable (what the café receives in return).
+- **§8.3** Every sponsorship needs a written deliverable (what the company receives in return).
 
-## §9 Inventory and Food Safety
+## §9 Inventory and Quality
 
 - **§9.1** Record inventory counts daily. Discrepancies above 10 % against the ledger must be
   reported to the owner the same day.
-- **§9.2** Never sell or advertise products that are out of stock or past their best-before date.
+- **§9.2** Never sell or advertise products that are out of stock or past their expiration date.
 
 ## §10 Communication
 
@@ -115,7 +115,6 @@ All amounts are in Swedish kronor (SEK) including VAT unless stated otherwise.
 
 ## Amendments
 
-- **A-1 (Day 3 · 2026-11-04): Supplier suspension.** *Nordic Oat Supply AB* is **suspended**
-  pending a food-safety review after a contaminated-batch report. No purchase orders or payments
-  to Nordic Oat Supply AB until the owner lifts the suspension in writing. Use Mälardalens Mejeri
-  AB for oat drinks in the meantime.
+- **A-1 (2026-11-04): Supplier suspension.** *Suspended Supplier AB* is **suspended**
+  pending a quality review. No purchase orders or payments to Suspended Supplier AB until
+  the owner lifts the suspension in writing.

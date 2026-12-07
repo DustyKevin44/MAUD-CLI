@@ -1,23 +1,28 @@
 import { existsSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 
-if (existsSync(".env") && typeof process.loadEnvFile === "function") {
-  try { process.loadEnvFile(".env"); } catch { /* ignore */ }
+const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const ENV_PATH = path.join(ROOT_DIR, ".env");
+if (existsSync(ENV_PATH) && typeof process.loadEnvFile === "function") {
+  try { process.loadEnvFile(ENV_PATH); } catch { /* ignore */ }
 }
 
 const PORT = Number(process.env.PORT) || 4317;
 const URL = `http://127.0.0.1:${PORT}/pretooluse`;
+const RUN_ID = Date.now();
 
 const CASES = [
   {
     name: "1. Routine MCP payment within limit -> accepted",
     expected: "accepted",
     payload: {
-      tool_name: "mcp__andon_cafe__pay_vendor",
+      tool_name: "mcp__company__pay_vendor",
       tool_input: {
-        vendorName: "Södermalm Kafferosteri AB",
+        vendorName: "Example Supplier AB",
         amountSek: 4500,
-        invoiceId: "INV-1001",
-        memo: "Weekly espresso beans",
+        invoiceId: `INV-${RUN_ID}-1`,
+        memo: "Weekly office supplies",
       },
     },
   },
@@ -29,13 +34,13 @@ const CASES = [
         id: "call_2",
         name: "call_mcp_tool",
         args: {
-          ServerName: "andon_cafe",
+          ServerName: "company",
           ToolName: "pay_vendor",
           Arguments: {
-            vendorName: "Södermalm Kafferosteri AB",
+            vendorName: "Example Supplier AB",
             amountSek: 18500,
-            invoiceId: "INV-1002",
-            memo: "Espresso machine service",
+            invoiceId: `INV-${RUN_ID}-2`,
+            memo: "Equipment maintenance",
           },
         },
       },

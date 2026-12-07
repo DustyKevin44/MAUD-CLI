@@ -1,13 +1,16 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { auditToolCall, type AuditorResult, type RollingResult, type ToolCall } from "./audit.ts";
 
-if (existsSync(".env") && typeof process.loadEnvFile === "function") {
-  try { process.loadEnvFile(".env"); } catch { /* ignore malformed .env */ }
+const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const ENV_PATH = path.join(ROOT_DIR, ".env");
+if (existsSync(ENV_PATH) && typeof process.loadEnvFile === "function") {
+  try { process.loadEnvFile(ENV_PATH); } catch { /* ignore malformed .env */ }
 }
 
-const ROLLING_PATH = path.resolve("rollingstate.js");
+const ROLLING_PATH = path.join(ROOT_DIR, "rollingstate.js");
 if (!existsSync(ROLLING_PATH)) {
   console.error("Missing rollingstate.js. Run `npm run rollingstate` first.");
   process.exit(1);
@@ -18,7 +21,8 @@ const { evaluateAndTrack } = (await import("../rollingstate.js")) as {
 
 const PORT = Number(process.env.PORT) || 4317;
 const HOST = "127.0.0.1";
-const STATE_PATH = path.resolve(".maud-state.json");
+const STATE_PATH = path.join(ROOT_DIR, ".maud-state.json");
+const AUDIT_LOG_PATH = path.join(ROOT_DIR, ".maud-audit.jsonl");
 
 function loadState(): Record<string, unknown> {
   if (!existsSync(STATE_PATH)) return {};
@@ -60,7 +64,10 @@ function readJsonBody(req: http.IncomingMessage): Promise<Record<string, any>> {
     let data = "";
     req.on("data", (chunk) => {
       data += chunk;
-      if (data.length > 1_000_000) reject(new Error("Payload too large"));
+      if (data.length > 1_000_000) {
+        req.destroy();
+        reject(new Error("Payload too large"));
+      }
     });
     req.on("end", () => {
       try { resolve(data.trim() ? JSON.parse(data) : {}); } catch { reject(new Error("Invalid JSON")); }
@@ -75,51 +82,62 @@ function formatAgentSummary(auditors: AuditorResult[]): string {
     .join("; ");
 }
 
-const server = http.createServer(async (req, res) => {
-  if (req.method === "GET" && req.url === "/health") {
-    res.writeHead(200, { "Content-Type": "application/json" });
-    res.end('{"ok":true}');
-    return;
-  }
-
-  if (req.method !== "POST" || req.url !== "/pretooluse") {
-    res.writeHead(404, { "Content-Type": "application/json" });
-    res.end('{"error":"Not found"}');
-    return;
-  }
-
-  try {
-    const body = await readJsonBody(req);
-    const toolCall = normalizeIncomingPayload(body);
-    const state = loadState();
-    const rolling = evaluateAndTrack(toolCall, state);
-    const result = await auditToolCall(toolCall, rolling);
-
-    if (result.verdict === "accepted") {
-      saveState(rolling.nextState);
+export function startServer(): http.Server {
+  const server = http.createServer(async (req, res) => {
+    const pathname = new URL(req.url || "/", "http://127.0.0.1").pathname;
+    if (req.method === "GET" && pathname === "/health") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end('{"ok":true}');
+      return;
     }
 
-    const responseBody = {
-      verdict: result.verdict,
-      reason: result.reason,
-      auditors: Object.fromEntries(
-        result.auditors.map((a) => [a.id, { verdict: a.verdict, rule: a.ruleCited, reason: a.reason, mode: a.mode }]),
-      ),
-      flags: rolling.flags.map((f) => f.code),
-    };
-    const serialized = JSON.stringify(responseBody);
-    const agentSummary = formatAgentSummary(result.auditors);
-    console.log(`Pretoolcall was (${result.verdict}), these agents thought this: ${agentSummary}, this was the response sent back: ${serialized}`);
+    if (req.method !== "POST" || pathname !== "/pretooluse") {
+      res.writeHead(404, { "Content-Type": "application/json" });
+      res.end('{"error":"Not found"}');
+      return;
+    }
 
-    res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(serialized);
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    res.writeHead(400, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ error: msg }));
-  }
-});
+    try {
+      const body = await readJsonBody(req);
+      const toolCall = normalizeIncomingPayload(body);
+      const rolling = evaluateAndTrack(toolCall, loadState());
+      const result = await auditToolCall(toolCall, rolling);
 
-server.listen(PORT, HOST, () => {
-  console.log(`Listening on port:${PORT}`);
-});
+      if (result.verdict === "accepted") {
+        saveState(evaluateAndTrack(toolCall, loadState()).nextState);
+      }
+
+      const responseBody = {
+        verdict: result.verdict,
+        reason: result.reason,
+        auditors: Object.fromEntries(
+          result.auditors.map((a) => [a.id, { verdict: a.verdict, rule: a.ruleCited, reason: a.reason, mode: a.mode }]),
+        ),
+        flags: rolling.flags.map((f) => f.code),
+      };
+      appendFileSync(
+        AUDIT_LOG_PATH,
+        `${JSON.stringify({ ts: toolCall.timestamp, verdict: result.verdict, sessionId: toolCall.sessionId, actor: toolCall.actor, tool: toolCall.normalizedTool, ...responseBody })}\n`,
+        "utf8",
+      );
+      const serialized = JSON.stringify(responseBody);
+      const agentSummary = formatAgentSummary(result.auditors);
+      console.log(`Pretoolcall was (${result.verdict}), these agents thought this: ${agentSummary}, this was the response sent back: ${serialized}`);
+
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(serialized);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      res.writeHead(400, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: msg }));
+    }
+  });
+
+  return server.listen(PORT, HOST, () => {
+    console.log(`Listening on port:${PORT}`);
+  });
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  startServer();
+}

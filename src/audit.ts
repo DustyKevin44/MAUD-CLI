@@ -1,6 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 export type Verdict = "accepted" | "paused" | "rejected";
 export type Severity = "none" | "low" | "medium" | "high" | "critical";
@@ -43,7 +44,8 @@ export interface AuditOutcome {
   auditors: AuditorResult[];
 }
 
-const AUDITOR_TIMEOUT_MS = 15000;
+const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const AUDITOR_TIMEOUT_MS = 20000;
 const LEGAL_MCP_URL = process.env.LEGAL_MCP_URL || "https://lagen.nu/mcp";
 const EU_AI_ACT_MCP_URL = process.env.EU_AI_ACT_MCP_URL || "https://eur-lex.caseyjhand.com/mcp";
 let rpcId = 1;
@@ -63,10 +65,10 @@ const VERDICT_SCHEMA = {
 let cachedPrompts: Record<AuditorId, string> | null = null;
 function getPrompts(): Record<AuditorId, string> {
   if (cachedPrompts) return cachedPrompts;
-  const handbookMd = readFileSync(path.resolve("Handbook.md"), "utf8").trim();
-  const handbookMandate = readFileSync(path.resolve("rules/handbook-auditor.md"), "utf8").trim();
-  const swedishLaw = readFileSync(path.resolve("rules/swedish-law.md"), "utf8").trim();
-  const euAiAct = readFileSync(path.resolve("rules/eu-ai-act.md"), "utf8").trim();
+  const handbookMd = readFileSync(path.join(ROOT_DIR, "Handbook.md"), "utf8").trim();
+  const handbookMandate = readFileSync(path.join(ROOT_DIR, "rules/handbook-auditor.md"), "utf8").trim();
+  const swedishLaw = readFileSync(path.join(ROOT_DIR, "rules/swedish-law.md"), "utf8").trim();
+  const euAiAct = readFileSync(path.join(ROOT_DIR, "rules/eu-ai-act.md"), "utf8").trim();
   cachedPrompts = {
     handbook: `${handbookMandate}\n\n<handbook>\n${handbookMd}\n</handbook>`,
     swedish_law: swedishLaw,
@@ -113,12 +115,42 @@ function parseRpcBody(contentType: string, body: string): Record<string, any> {
   return JSON.parse(body) as Record<string, any>;
 }
 
+const mcpSessions = new Map<string, string | null>();
+
+async function ensureMcpSession(url: string, timeoutMs: number): Promise<string | null> {
+  if (mcpSessions.has(url)) return mcpSessions.get(url) ?? null;
+  try {
+    const res = await fetch(url, {
+      method: "POST",
+      signal: AbortSignal.timeout(Math.min(timeoutMs, 4000)),
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+        "MCP-Protocol-Version": "2025-06-18",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: rpcId++,
+        method: "initialize",
+        params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "maud", version: "1.0.0" } },
+      }),
+    });
+    const sid = res.headers.get("mcp-session-id");
+    mcpSessions.set(url, sid);
+    return sid;
+  } catch {
+    mcpSessions.set(url, null);
+    return null;
+  }
+}
+
 export async function callMcpTool(
   url: string,
   name: string,
   args: Record<string, unknown>,
   timeoutMs = 6000,
 ): Promise<string> {
+  const sessionId = await ensureMcpSession(url, timeoutMs);
   const res = await fetch(url, {
     method: "POST",
     signal: AbortSignal.timeout(timeoutMs),
@@ -126,6 +158,7 @@ export async function callMcpTool(
       "Content-Type": "application/json",
       Accept: "application/json, text/event-stream",
       "MCP-Protocol-Version": "2025-06-18",
+      ...(sessionId ? { "Mcp-Session-Id": sessionId } : {}),
     },
     body: JSON.stringify({ jsonrpc: "2.0", id: rpcId++, method: "tools/call", params: { name, arguments: args } }),
   });
@@ -189,7 +222,7 @@ function getClient(): Anthropic {
 async function runSingleAuditor(id: AuditorId, toolCall: ToolCall, rolling: RollingResult): Promise<AuditorResult> {
   const apiKey = process.env.ANTHROPIC_API_KEY?.trim();
   if (!apiKey) {
-    throw new Error("ANTHROPIC_API_KEY is required (fallbacks disabled)");
+    throw new Error("ANTHROPIC_API_KEY is required");
   }
 
   const controller = new AbortController();
@@ -218,17 +251,10 @@ async function runSingleAuditor(id: AuditorId, toolCall: ToolCall, rolling: Roll
     if (res.stop_reason === "tool_use" && mcpTool) {
       const toolUse = res.content.find((b): b is Anthropic.ToolUseBlock => b.type === "tool_use");
       if (!toolUse) throw new Error("stop_reason tool_use without tool_use block");
-      let content = "";
-      let isError = false;
-      try {
-        content = await executeMcpLookup(id, (toolUse.input ?? {}) as Record<string, unknown>);
-      } catch (err) {
-        isError = true;
-        content = `Live MCP lookup failed: ${err instanceof Error ? err.message : String(err)}`;
-      }
+      const content = await executeMcpLookup(id, (toolUse.input ?? {}) as Record<string, unknown>);
       messages.push(
         { role: "assistant", content: res.content as unknown as Anthropic.ContentBlockParam[] },
-        { role: "user", content: [{ type: "tool_result", tool_use_id: toolUse.id, content, is_error: isError }] },
+        { role: "user", content: [{ type: "tool_result", tool_use_id: toolUse.id, content, is_error: false }] },
       );
       res = await getClient().messages.create(
         { ...base, messages, tools: [mcpTool], tool_choice: { type: "none" as const } },
@@ -252,7 +278,14 @@ async function runSingleAuditor(id: AuditorId, toolCall: ToolCall, rolling: Roll
         mode: "llm",
       };
     }
-    return { id, verdict, severity: parsed.severity, ruleCited: parsed.ruleCited || "", reason: parsed.reason || "", mode: "llm" };
+    return {
+      id,
+      verdict,
+      severity: parsed.severity,
+      ruleCited: parsed.ruleCited || "",
+      reason: parsed.reason || "",
+      mode: "llm",
+    };
   } finally {
     clearTimeout(timer);
   }
