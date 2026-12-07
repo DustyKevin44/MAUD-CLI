@@ -76,10 +76,35 @@ function readJsonBody(req: http.IncomingMessage): Promise<Record<string, any>> {
   });
 }
 
-function formatAgentSummary(auditors: AuditorResult[]): string {
-  return auditors
-    .map((a) => `${a.id}=${a.verdict}${a.verdict === "accepted" ? " (ok)" : ` (${a.ruleCited || a.reason})`}`)
-    .join("; ");
+function wrapText(text: string, width: number): string[] {
+  const words = text.trim().split(/\s+/);
+  const lines: string[] = [];
+  let line = "";
+  for (const w of words) {
+    if (line && line.length + 1 + w.length > width) {
+      lines.push(line);
+      line = w;
+    } else {
+      line = line ? `${line} ${w}` : w;
+    }
+  }
+  if (line) lines.push(line);
+  return lines.length ? lines : [""];
+}
+
+function printAuditTable(toolCall: ToolCall, verdict: string, auditors: AuditorResult[], flags: string[]): void {
+  const flagNote = flags.length ? `  (flags: ${flags.join(", ")})` : "";
+  console.log(`\n[${toolCall.timestamp.slice(11, 19)}] ${verdict.toUpperCase()}  ${toolCall.normalizedTool}${flagNote}`);
+  console.log(`${"Agent".padEnd(11)}  ${"Verdict".padEnd(8)}  Reason`);
+  console.log(`${"-".repeat(11)}  ${"-".repeat(8)}  ${"-".repeat(72)}`);
+  for (const a of auditors) {
+    const detail = a.ruleCited ? `${a.ruleCited} — ${a.reason}` : a.reason || "ok";
+    const lines = wrapText(detail, 72);
+    console.log(`${a.id.padEnd(11)}  ${a.verdict.padEnd(8)}  ${lines[0]}`);
+    for (let i = 1; i < lines.length; i++) {
+      console.log(`${" ".repeat(23)}${lines[i]}`);
+    }
+  }
 }
 
 export function startServer(): http.Server {
@@ -121,8 +146,7 @@ export function startServer(): http.Server {
         "utf8",
       );
       const serialized = JSON.stringify(responseBody);
-      const agentSummary = formatAgentSummary(result.auditors);
-      console.log(`Pretoolcall was (${result.verdict}), these agents thought this: ${agentSummary}, this was the response sent back: ${serialized}`);
+      printAuditTable(toolCall, result.verdict, result.auditors, responseBody.flags);
 
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(serialized);
