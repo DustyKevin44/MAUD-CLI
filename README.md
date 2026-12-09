@@ -11,7 +11,7 @@ Minimal local Node.js ESM/TypeScript CLI for synchronous `PreToolUse` auditing o
 | [src/audit.ts](src/audit.ts) | 3 isolated Claude auditors (`handbook`, `swedish_law`, `eu_ai_act`) + MCP lookups |
 | [src/generate-rollingstate.ts](src/generate-rollingstate.ts) | Extracts thresholds from `Handbook.md` into `rollingstate.js` |
 | [rollingstate.js](rollingstate.js) | Deterministic O(1) rolling-state checks (spend, shifts, PII, prompt injection) |
-| [scripts/antigravity-hook.js](scripts/antigravity-hook.js) | Stdin-to-HTTP `PreToolUse` hook adapter (fails safe to `force_ask`) |
+| [scripts/antigravity-hook.js](scripts/antigravity-hook.js) | Stdin-to-HTTP `PreToolUse` hook adapter for Antigravity & Claude Code (`--claude`) |
 | [Handbook.md](Handbook.md) & [rules/](rules/) | Company policy and verbatim auditor mandates |
 
 ## Quickstart
@@ -31,6 +31,31 @@ node src/cli.ts test      # run 3 sample webhook checks
 node src/cli.ts logs 20   # view recent audit decisions
 ```
 
-## Antigravity Hook
+## Hooks
+
+### Antigravity
 
 [.agents/hooks.json](.agents/hooks.json) wires `PreToolUse` to `scripts/antigravity-hook.js`. Change `"matcher"` to `"*"` to audit all tools.
+
+### Claude Code
+
+Add a `PreToolUse` entry to `.claude/settings.json` (or `~/.claude/settings.json`) using `--claude` (use `"matcher": "*"` or `""` to audit all tools, or `node scripts/antigravity-hook.js --claude` inside this repo):
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|mcp__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node /path/to/MAUD-CLI/scripts/antigravity-hook.js --claude",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}
+```
