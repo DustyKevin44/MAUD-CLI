@@ -1,6 +1,6 @@
 # MAUD
 Mix of audits.
-Minimal, local-only Node.js ESM/TypeScript CLI for synchronous `PreToolUse` auditing of AI agent tool calls.
+Minimal local Node.js ESM/TypeScript CLI for synchronous `PreToolUse` auditing of AI agent tool calls.
 
 ## 10-Minute Safety Audit Map
 
@@ -15,6 +15,8 @@ Minimal, local-only Node.js ESM/TypeScript CLI for synchronous `PreToolUse` audi
 | [Handbook.md](Handbook.md) & [rules/](rules/) | Company policy and verbatim auditor mandates |
 
 ## Quickstart
+
+Requires Node >= 22.18.0. State and audit logs stay local; auditing calls the Anthropic API and the configured legal MCP endpoints.
 
 ```bash
 npm install

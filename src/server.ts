@@ -108,6 +108,8 @@ function printAuditTable(toolCall: ToolCall, verdict: string, auditors: AuditorR
 }
 
 export function startServer(): http.Server {
+  let auditQueue: Promise<void> = Promise.resolve();
+
   const server = http.createServer(async (req, res) => {
     const pathname = new URL(req.url || "/", "http://127.0.0.1").pathname;
     if (req.method === "GET" && pathname === "/health") {
@@ -125,12 +127,18 @@ export function startServer(): http.Server {
     try {
       const body = await readJsonBody(req);
       const toolCall = normalizeIncomingPayload(body);
-      const rolling = evaluateAndTrack(toolCall, loadState());
-      const result = await auditToolCall(toolCall, rolling);
+      const runAudit = async () => {
+        const rolling = evaluateAndTrack(toolCall, loadState());
+        const result = await auditToolCall(toolCall, rolling);
 
-      if (result.verdict === "accepted") {
-        saveState(evaluateAndTrack(toolCall, loadState()).nextState);
-      }
+        if (result.verdict === "accepted") {
+          saveState(rolling.nextState);
+        }
+        return { rolling, result };
+      };
+      const queued = auditQueue.then(runAudit);
+      auditQueue = queued.then(() => {}, () => {});
+      const { rolling, result } = await queued;
 
       const responseBody = {
         verdict: result.verdict,
@@ -152,8 +160,10 @@ export function startServer(): http.Server {
       res.end(serialized);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      res.writeHead(400, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: msg }));
+      if (!res.headersSent && !res.destroyed) {
+        res.writeHead(400, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: msg }));
+      }
     }
   });
 

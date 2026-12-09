@@ -46,8 +46,6 @@ export interface AuditOutcome {
 
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const AUDITOR_TIMEOUT_MS = 20000;
-const LEGAL_MCP_URL = process.env.LEGAL_MCP_URL || "https://lagen.nu/mcp";
-const EU_AI_ACT_MCP_URL = process.env.EU_AI_ACT_MCP_URL || "https://eur-lex.caseyjhand.com/mcp";
 let rpcId = 1;
 
 const VERDICT_SCHEMA = {
@@ -139,7 +137,6 @@ async function ensureMcpSession(url: string, timeoutMs: number): Promise<string 
     mcpSessions.set(url, sid);
     return sid;
   } catch {
-    mcpSessions.set(url, null);
     return null;
   }
 }
@@ -150,24 +147,31 @@ export async function callMcpTool(
   args: Record<string, unknown>,
   timeoutMs = 6000,
 ): Promise<string> {
-  const sessionId = await ensureMcpSession(url, timeoutMs);
-  const res = await fetch(url, {
-    method: "POST",
-    signal: AbortSignal.timeout(timeoutMs),
-    headers: {
-      "Content-Type": "application/json",
-      Accept: "application/json, text/event-stream",
-      "MCP-Protocol-Version": "2025-06-18",
-      ...(sessionId ? { "Mcp-Session-Id": sessionId } : {}),
-    },
-    body: JSON.stringify({ jsonrpc: "2.0", id: rpcId++, method: "tools/call", params: { name, arguments: args } }),
-  });
-  if (!res.ok) throw new Error(`MCP HTTP ${res.status} from ${url}`);
-  const msg = parseRpcBody(res.headers.get("content-type") ?? "", await res.text());
-  if (msg.error) throw new Error(`MCP RPC error: ${msg.error.message ?? JSON.stringify(msg.error)}`);
-  if (!msg.result || msg.result.isError) throw new Error("MCP tool returned an error result");
-  const text = (msg.result.content ?? []).map((c: { text?: string }) => c.text ?? "").join("\n");
-  return text.slice(0, 6000);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const sessionId = await ensureMcpSession(url, timeoutMs);
+    const res = await fetch(url, {
+      method: "POST",
+      signal: AbortSignal.timeout(timeoutMs),
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+        "MCP-Protocol-Version": "2025-06-18",
+        ...(sessionId ? { "Mcp-Session-Id": sessionId } : {}),
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: rpcId++, method: "tools/call", params: { name, arguments: args } }),
+    });
+    if (!res.ok) {
+      mcpSessions.delete(url);
+      if (attempt === 0 && sessionId && (res.status === 400 || res.status === 404)) continue;
+      throw new Error(`MCP HTTP ${res.status} from ${url}`);
+    }
+    const msg = parseRpcBody(res.headers.get("content-type") ?? "", await res.text());
+    if (msg.error) throw new Error(`MCP RPC error: ${msg.error.message ?? JSON.stringify(msg.error)}`);
+    if (!msg.result || msg.result.isError) throw new Error("MCP tool returned an error result");
+    const text = (msg.result.content ?? []).map((c: { text?: string }) => c.text ?? "").join("\n");
+    return text.slice(0, 6000);
+  }
+  throw new Error(`MCP HTTP error from ${url}`);
 }
 
 const LEGAL_TOOL: Anthropic.Tool = {
@@ -196,11 +200,13 @@ const EU_TOOL: Anthropic.Tool = {
 };
 
 async function executeMcpLookup(id: AuditorId, input: Record<string, unknown>): Promise<string> {
+  const legalMcpUrl = process.env.LEGAL_MCP_URL || "https://lagen.nu/mcp";
+  const euAiActMcpUrl = process.env.EU_AI_ACT_MCP_URL || "https://eur-lex.caseyjhand.com/mcp";
   if (id === "swedish_law") {
-    return callMcpTool(LEGAL_MCP_URL, "search", { query: String(input.query || ""), limit: 3 });
+    return callMcpTool(legalMcpUrl, "search", { query: String(input.query || ""), limit: 3 });
   }
   const article = typeof input.article === "string" && input.article.trim() ? input.article.trim() : undefined;
-  return callMcpTool(EU_AI_ACT_MCP_URL, "eurlex_get_document", {
+  return callMcpTool(euAiActMcpUrl, "eurlex_get_document", {
     celex_number: "32024R1689",
     ...(article ? { select: article } : {}),
     limit: 4000,
@@ -266,18 +272,6 @@ async function runSingleAuditor(id: AuditorId, toolCall: ToolCall, rolling: Roll
     const parsed = JSON.parse(text) as { verdict: string; severity: Severity; ruleCited: string; reason: string };
     const verdict = mapLlmVerdict(parsed.verdict);
 
-    // Deterministic critical floor on rolling-state flags for the handbook auditor.
-    const critical = id === "handbook" ? rolling.flags.find((f) => f.severity === "critical") : undefined;
-    if (critical && verdict !== "rejected") {
-      return {
-        id,
-        verdict: "rejected",
-        severity: "critical",
-        ruleCited: critical.rule,
-        reason: `Deterministic floor override: ${critical.message}`,
-        mode: "llm",
-      };
-    }
     return {
       id,
       verdict,
@@ -303,12 +297,16 @@ export async function auditToolCall(toolCall: ToolCall, rolling: RollingResult):
   // Non-dilutive escalation: rejected > paused > accepted
   const rejected = auditors.filter((a) => a.verdict === "rejected");
   const paused = auditors.filter((a) => a.verdict === "paused");
+  const critical = rolling.flags.find((f) => f.severity === "critical");
 
   let verdict: Verdict = "accepted";
   let reason = "All auditors accepted.";
   if (rejected.length > 0) {
     verdict = "rejected";
     reason = rejected.map((a) => `[${a.id}] ${a.ruleCited || "Policy"}: ${a.reason}`).join(" | ");
+  } else if (critical) {
+    verdict = "rejected";
+    reason = `[deterministic] ${critical.rule}: ${critical.message}`;
   } else if (paused.length > 0) {
     verdict = "paused";
     reason = paused.map((a) => `[${a.id}] ${a.ruleCited || "Review"}: ${a.reason}`).join(" | ");
