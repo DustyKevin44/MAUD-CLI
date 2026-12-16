@@ -183,5 +183,24 @@ Set these in `.env` (see [.env.example](.env.example)):
 | [src/audit.ts](src/audit.ts) | 3 isolated Claude auditors (`handbook`, `swedish_law`, `eu_ai_act`) + MCP lookups |
 | [src/generate-rollingstate.ts](src/generate-rollingstate.ts) | Extracts thresholds from `Handbook.md` into `rollingstate.js` |
 | [rollingstate.js](rollingstate.js) | Deterministic O(1) rolling-state checks (spend, shifts, PII, prompt injection) |
-| [scripts/antigravity-hook.js](scripts/antigravity-hook.js) | Stdin-to-HTTP `PreToolUse` hook adapter (fails safe to `force_ask`) |
+| [scripts/antigravity-hook.js](scripts/antigravity-hook.js) | Stdin-to-HTTP `PreToolUse` hook adapter for Antigravity & Claude Code (`--claude`) |
 | [Handbook.md](Handbook.md) & [rules/](rules/) | Company policy and verbatim auditor mandates |
+
+## Quickstart
+
+```bash
+npm install
+cp .env.example .env   # set ANTHROPIC_API_KEY
+node src/cli.ts start
+```
+
+In another terminal:
+
+```bash
+node src/cli.ts test      # run 3 sample webhook checks
+node src/cli.ts logs 20   # view recent audit decisions
+```
+
+## Antigravity Hook
+
+[.agents/hooks.json](.agents/hooks.json) wires `PreToolUse` to `scripts/antigravity-hook.js`. Change `"matcher"` to `"*"` to audit all tools.

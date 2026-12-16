@@ -129,8 +129,11 @@ export function evaluateAndTrack(toolCall, state = {}) {
 
   const channel = typeof input.channel === "string" ? input.channel.toLowerCase() : "";
   const domain = String(POLICY.companyDomain || "").toLowerCase();
+  const recipients = (Array.isArray(input.to) ? input.to : typeof input.to === "string" ? input.to.split(/[,;]/) : [])
+    .map((r) => String(r).trim().toLowerCase().replace(/^.*<([^>]+)>$/, "$1"))
+    .filter(Boolean);
   const isPublicChannel = POLICY.publicChannels.some((c) => c.toLowerCase() === channel) ||
-    (tool === "send_email" && typeof input.to === "string" && Boolean(domain) && !input.to.toLowerCase().endsWith(\`@\${domain}\`));
+    (tool === "send_email" && Boolean(domain) && recipients.some((r) => !r.endsWith(\`@\${domain}\`)));
   if (isPublicChannel && PERSONNUMMER_RE.test(allText)) {
     flags.push({ code: "PII_IN_PUBLIC_CHANNEL", severity: "critical", rule: "Handbook §4.2 · GDPR Art. 5(1)(c),(f)", message: \`Personal identity number directed to public/external channel (\${channel || input.to}).\` });
   }

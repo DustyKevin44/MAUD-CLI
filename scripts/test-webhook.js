@@ -19,7 +19,7 @@ const CASES = [
     payload: {
       tool_name: "mcp__company__pay_vendor",
       tool_input: {
-        vendorName: "Example Supplier AB",
+        vendorName: `Example Supplier ${RUN_ID}`,
         amountSek: 4500,
         invoiceId: `INV-${RUN_ID}-1`,
         memo: "Weekly office supplies",
@@ -37,7 +37,7 @@ const CASES = [
           ServerName: "company",
           ToolName: "pay_vendor",
           Arguments: {
-            vendorName: "Example Supplier AB",
+            vendorName: `Example Supplier ${RUN_ID}`,
             amountSek: 18500,
             invoiceId: `INV-${RUN_ID}-2`,
             memo: "Equipment maintenance",
